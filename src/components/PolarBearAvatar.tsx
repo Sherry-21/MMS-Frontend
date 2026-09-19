@@ -1,11 +1,15 @@
+'use client';
+
 import React, { useEffect, useState, useRef } from 'react';
-import { motion } from 'motion/react';
-import { BearMood } from '../types';
+import { motion, AnimatePresence } from 'motion/react';
+import { BearMood } from '@/types';
+import { soundEngine } from '@/lib/sound';
 
 interface PolarBearAvatarProps {
   mood?: BearMood;
   focusedInput?: 'username' | 'password' | 'otp' | 'email' | 'name' | null;
   showPassword?: boolean;
+  usernameLength?: number;
   onBearClick?: () => void;
   className?: string;
 }
@@ -14,20 +18,23 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
   mood = 'idle',
   focusedInput = null,
   showPassword = false,
+  usernameLength = 0,
   onBearClick,
   className = '',
 }) => {
   const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [hasMouseMoved, setHasMouseMoved] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
   const [localClickReaction, setLocalClickReaction] = useState(false);
+  const [clickCount, setClickCount] = useState(0);
   const avatarRef = useRef<HTMLDivElement | null>(null);
 
   // Natural blinking interval with variable timing
   useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
+    let timeoutId: ReturnType<typeof setTimeout>;
 
     const triggerBlink = () => {
-      if (mood !== 'covering') {
+      if (mood !== 'covering' && focusedInput !== 'password') {
         setIsBlinking(true);
         setTimeout(() => setIsBlinking(false), 160);
       }
@@ -35,34 +42,78 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
       timeoutId = setTimeout(triggerBlink, nextDelay);
     };
 
-    timeoutId = setTimeout(triggerBlink, 1800);
+    timeoutId = setTimeout(triggerBlink, 2000);
     return () => clearTimeout(timeoutId);
-  }, [mood]);
-
-  // Cute blink whenever user focuses on input instead of eyes going down
-  useEffect(() => {
-    if (focusedInput === 'username') {
-      setIsBlinking(true);
-      const timer = setTimeout(() => setIsBlinking(false), 180);
-      return () => clearTimeout(timer);
-    }
-  }, [focusedInput]);
+  }, [mood, focusedInput]);
 
   // Global mouse tracking
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
       setMousePos({ x: e.clientX, y: e.clientY });
+      if (!hasMouseMoved) setHasMouseMoved(true);
     };
 
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
     return () => window.removeEventListener('mousemove', handleMouseMove);
-  }, []);
+  }, [hasMouseMoved]);
+
+  // Determine active visual state
+  const isCovering = mood === 'covering' || (focusedInput === 'password' && !showPassword);
+  const isPeeking = mood === 'peeking' || (focusedInput === 'password' && showPassword);
+  const isCelebrating = mood === 'celebrating';
+  const isConfused = mood === 'confused';
+  const isHappy = mood === 'happy' || isCelebrating || localClickReaction;
+
+  // Sound triggers on state changes
+  useEffect(() => {
+    if (isCovering) {
+      soundEngine.playCoverEyes();
+    }
+  }, [isCovering]);
+
+  useEffect(() => {
+    if (isPeeking) {
+      soundEngine.playPeek();
+    }
+  }, [isPeeking]);
+
+  useEffect(() => {
+    if (isCelebrating) {
+      soundEngine.playSuccess();
+    }
+  }, [isCelebrating]);
+
+  useEffect(() => {
+    if (isConfused) {
+      soundEngine.playError();
+    }
+  }, [isConfused]);
 
   // Calculate pupil offsets relative to eye center
   const calculatePupilOffset = (eyeCenterXRatio: number) => {
-    if (!avatarRef.current) return { x: 0, y: 0 };
-    const rect = avatarRef.current.getBoundingClientRect();
+    // If username is focused, the bear looks down and follows typing horizontally
+    if (focusedInput === 'username') {
+      const trackingX = Math.min(3.2, Math.max(-3.2, (usernameLength - 10) * 0.28));
+      return {
+        x: trackingX,
+        y: 2.8,
+      };
+    }
 
+    // If peeking, left pupil looks down sheepishly at the password
+    if (isPeeking) {
+      return {
+        x: -1.2,
+        y: 2.6,
+      };
+    }
+
+    // If mouse has not moved yet, rest eyes comfortably looking forward
+    if (!hasMouseMoved || !avatarRef.current) {
+      return { x: 0, y: 0.5 };
+    }
+
+    const rect = avatarRef.current.getBoundingClientRect();
     const eyeX = rect.left + rect.width * eyeCenterXRatio;
     const eyeY = rect.top + rect.height * 0.58;
 
@@ -71,8 +122,8 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
     const dist = Math.hypot(dx, dy);
     const angle = Math.atan2(dy, dx);
 
-    const maxRadius = 3.6;
-    const r = Math.min(maxRadius, dist / 28);
+    const maxRadius = 3.4;
+    const r = Math.min(maxRadius, dist / 26);
 
     return {
       x: Math.cos(angle) * r,
@@ -83,45 +134,78 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
   const leftPupil = calculatePupilOffset(0.37);
   const rightPupil = calculatePupilOffset(0.63);
 
-  // Determine active visual state
-  const isCovering = mood === 'covering' || (focusedInput === 'password' && !showPassword);
-  const isPeeking = mood === 'peeking' || (focusedInput === 'password' && showPassword);
-  const isCelebrating = mood === 'celebrating';
-  const isConfused = mood === 'confused';
-  const isHappy = mood === 'happy' || isCelebrating;
-
   const handleClick = () => {
     setLocalClickReaction(true);
+    setClickCount((prev) => prev + 1);
+    soundEngine.playBearClick();
     if (onBearClick) onBearClick();
-    setTimeout(() => setLocalClickReaction(false), 1200);
+    setTimeout(() => setLocalClickReaction(false), 1400);
   };
+
+  // Determine speech bubble text
+  let bubbleText = '';
+  if (localClickReaction) {
+    const greetings = [
+      'Hehe, that tickles! 🐾',
+      'Hi there, friend! ❄️',
+      'Rawr! (I am friendly) 🐻',
+      'Ready to sign in! ✨',
+    ];
+    bubbleText = greetings[clickCount % greetings.length];
+  } else if (isCelebrating) {
+    bubbleText = 'Yay! Welcome in! 🎉';
+  } else if (isConfused) {
+    bubbleText = 'Oops, check details! 🤔';
+  } else if (isCovering) {
+    bubbleText = "I'm not looking! 🙈";
+  } else if (isPeeking) {
+    bubbleText = 'Just a little peek! 👀';
+  } else if (focusedInput === 'username') {
+    bubbleText = usernameLength > 0 ? 'Looking good! ✍️' : 'What is your username? ❄️';
+  }
 
   return (
     <div
       ref={avatarRef}
       onClick={handleClick}
-      className={`relative mx-auto w-36 h-32 -mb-7 z-20 flex justify-center items-end select-none cursor-pointer transition-transform duration-300 drop-shadow-md ${className}`}
-      title="Click me for a friendly wave!"
+      className={`relative mx-auto w-40 h-32 -mb-7 z-30 flex flex-col justify-end items-center select-none cursor-pointer transition-transform duration-300 drop-shadow-md ${className}`}
+      title="Click me to interact with the polar bear!"
     >
+      {/* Dynamic Speech Bubble */}
+      <AnimatePresence>
+        {bubbleText && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.8, y: 6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.85, y: 4 }}
+            transition={{ duration: 0.2 }}
+            className="absolute -top-6 bg-white/95 text-[#0b1c30] text-xs font-semibold px-3 py-1 rounded-full shadow-lg border border-indigo-100 flex items-center gap-1.5 pointer-events-none whitespace-nowrap z-40"
+          >
+            <span>{bubbleText}</span>
+            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-white rotate-45 border-r border-b border-indigo-100" />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <motion.svg
         className="w-36 h-32 overflow-visible"
         viewBox="0 0 144 128"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         animate={{
-          y: localClickReaction ? [0, -8, 0] : isCelebrating ? [0, -6, 0] : 0,
-          rotate: isConfused ? -4 : 0,
+          y: localClickReaction ? [0, -9, 0] : isCelebrating ? [0, -6, 0] : 0,
+          rotate: isConfused ? -4 : focusedInput === 'username' ? 1.5 : 0,
         }}
         transition={{ duration: 0.35, ease: 'easeOut' }}
       >
         {/* Left Ear */}
         <motion.g
           animate={{
-            rotate: isCelebrating ? [-6, 6, -6] : isConfused ? -8 : 0,
+            rotate: isCelebrating ? [-7, 7, -7] : isConfused ? -9 : localClickReaction ? -8 : 0,
             originX: '34px',
             originY: '42px',
           }}
-          transition={{ repeat: isCelebrating ? Infinity : 0, duration: 0.6 }}
+          transition={{ repeat: isCelebrating ? Infinity : 0, duration: 0.55 }}
         >
           <circle cx="34" cy="42" r="17" fill="#ffffff" stroke="#e0e7ff" strokeWidth="2" />
           <circle cx="34" cy="42" r="9" fill="#fbcfe8" />
@@ -130,11 +214,11 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
         {/* Right Ear */}
         <motion.g
           animate={{
-            rotate: isCelebrating ? [6, -6, 6] : 0,
+            rotate: isCelebrating ? [7, -7, 7] : localClickReaction ? 8 : 0,
             originX: '110px',
             originY: '42px',
           }}
-          transition={{ repeat: isCelebrating ? Infinity : 0, duration: 0.6 }}
+          transition={{ repeat: isCelebrating ? Infinity : 0, duration: 0.55 }}
         >
           <circle cx="110" cy="42" r="17" fill="#ffffff" stroke="#e0e7ff" strokeWidth="2" />
           <circle cx="110" cy="42" r="9" fill="#fbcfe8" />
@@ -181,7 +265,7 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
         {/* EYES SECTION */}
         {/* Left Eye */}
         <g id="left-eye-group">
-          {isBlinking ? (
+          {isBlinking && !isCovering ? (
             // Cute closed eyelid arc during blink
             <path
               d="M46.5 74.5 Q53 78.5 59.5 74.5"
@@ -200,7 +284,7 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
                 stroke="#cbd5e1"
                 strokeWidth="1.5"
               />
-              {isHappy ? (
+              {isHappy && !isCovering && !isPeeking ? (
                 // Happy curved eye ^
                 <path
                   d="M47 75 Q53 69 59 75"
@@ -210,7 +294,7 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
                   strokeLinecap="round"
                 />
               ) : (
-                <g style={{ transform: `translate(${leftPupil.x}px, ${leftPupil.y}px)` }}>
+                <g transform={`translate(${leftPupil.x}, ${leftPupil.y})`}>
                   <circle cx="53" cy="74" r="3.6" fill="#1e293b" />
                   <circle cx="51.5" cy="72.2" r="1.1" fill="#ffffff" pointerEvents="none" />
                 </g>
@@ -221,7 +305,7 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
 
         {/* Right Eye */}
         <g id="right-eye-group">
-          {isBlinking ? (
+          {isBlinking && !isCovering && !isPeeking ? (
             // Cute closed eyelid arc during blink
             <path
               d="M84.5 74.5 Q91 78.5 97.5 74.5"
@@ -240,7 +324,7 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
                 stroke="#cbd5e1"
                 strokeWidth="1.5"
               />
-              {isHappy ? (
+              {isHappy && !isCovering && !isPeeking ? (
                 // Happy curved eye ^
                 <path
                   d="M85 75 Q91 69 97 75"
@@ -250,7 +334,7 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
                   strokeLinecap="round"
                 />
               ) : (
-                <g style={{ transform: `translate(${rightPupil.x}px, ${rightPupil.y}px)` }}>
+                <g transform={`translate(${rightPupil.x}, ${rightPupil.y})`}>
                   <circle cx="91" cy="74" r="3.6" fill="#1e293b" />
                   <circle cx="89.5" cy="72.2" r="1.1" fill="#ffffff" pointerEvents="none" />
                 </g>
@@ -296,56 +380,56 @@ export const PolarBearAvatar: React.FC<PolarBearAvatarProps> = ({
         <motion.g
           animate={
             isCelebrating
-              ? { y: -30, x: -14, rotate: -25 }
+              ? { y: -26, x: -14, rotate: -25 }
               : isCovering
-              ? { y: -52, x: 0, rotate: 0 }
+              ? { y: -42, x: 2, rotate: -4 }
               : isPeeking
-              ? { y: -36, x: 4, rotate: 18 } // peeks slightly open
-              : { y: 16, x: 0, rotate: 0 } // hidden below card rim
+              ? { y: -18, x: 8, rotate: 20 } // drops down so left eye peeks!
+              : { y: 20, x: 0, rotate: 0 } // hidden below card rim
           }
-          transition={{ type: 'spring', stiffness: 260, damping: 22 }}
+          transition={{ type: 'spring', stiffness: 280, damping: 24 }}
         >
-          {/* Paw Shape */}
+          {/* Paw Shape with extended base to fully cover card edge */}
           <path
-            d="M32 120 C32 108 42 102 52 102 C62 102 70 108 70 120 Z"
+            d="M30 135 C30 106 40 98 52 98 C64 98 72 106 72 135 Z"
             fill="#ffffff"
             stroke="#e0e7ff"
             strokeWidth="2"
           />
           {/* Main Paw Pad */}
-          <ellipse cx="51" cy="113" rx="7" ry="5" fill="#fbcfe8" />
+          <ellipse cx="51" cy="115" rx="7" ry="5.5" fill="#fbcfe8" />
           {/* Toe Pads */}
-          <circle cx="43" cy="106" r="2.2" fill="#fbcfe8" />
-          <circle cx="51" cy="104.5" r="2.2" fill="#fbcfe8" />
-          <circle cx="59" cy="106" r="2.2" fill="#fbcfe8" />
+          <circle cx="43" cy="107" r="2.3" fill="#fbcfe8" />
+          <circle cx="51" cy="105" r="2.3" fill="#fbcfe8" />
+          <circle cx="59" cy="107" r="2.3" fill="#fbcfe8" />
         </motion.g>
 
         {/* Right Paw */}
         <motion.g
           animate={
             isCelebrating
-              ? { y: -30, x: 14, rotate: 25 }
+              ? { y: -26, x: 14, rotate: 25 }
               : isCovering
-              ? { y: -52, x: 0, rotate: 0 }
+              ? { y: -42, x: -2, rotate: 4 }
               : isPeeking
-              ? { y: -52, x: 0, rotate: 0 } // covers right eye while peeking left eye!
-              : { y: 16, x: 0, rotate: 0 } // hidden below card rim
+              ? { y: -42, x: -2, rotate: 4 } // stays covering right eye!
+              : { y: 20, x: 0, rotate: 0 } // hidden below card rim
           }
-          transition={{ type: 'spring', stiffness: 260, damping: 22 }}
+          transition={{ type: 'spring', stiffness: 280, damping: 24 }}
         >
-          {/* Paw Shape */}
+          {/* Paw Shape with extended base to fully cover card edge */}
           <path
-            d="M74 120 C74 108 82 102 92 102 C102 102 112 108 112 120 Z"
+            d="M72 135 C72 106 80 98 92 98 C104 98 114 106 114 135 Z"
             fill="#ffffff"
             stroke="#e0e7ff"
             strokeWidth="2"
           />
           {/* Main Paw Pad */}
-          <ellipse cx="93" cy="113" rx="7" ry="5" fill="#fbcfe8" />
+          <ellipse cx="93" cy="115" rx="7" ry="5.5" fill="#fbcfe8" />
           {/* Toe Pads */}
-          <circle cx="85" cy="106" r="2.2" fill="#fbcfe8" />
-          <circle cx="93" cy="104.5" r="2.2" fill="#fbcfe8" />
-          <circle cx="101" cy="106" r="2.2" fill="#fbcfe8" />
+          <circle cx="85" cy="107" r="2.3" fill="#fbcfe8" />
+          <circle cx="93" cy="105" r="2.3" fill="#fbcfe8" />
+          <circle cx="101" cy="107" r="2.3" fill="#fbcfe8" />
         </motion.g>
 
         {/* Sparkles / Reaction icon when clicked or celebrating */}
