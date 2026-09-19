@@ -1,0 +1,6 @@
+{
+  "name": "Polar Bear Auth",
+  "description": "An interactive sign-in experience featuring an animated polar bear companion that reacts to input focus, covers its eyes during password entry, and tracks the cursor over a WebGL aurora backdrop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
